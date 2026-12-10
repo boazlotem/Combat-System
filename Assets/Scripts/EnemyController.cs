@@ -7,15 +7,17 @@ public class EnemyController : MonoBehaviour
     public float attackCooldown = 2f;
     public float moveSpeed = 2f;
     public Animator animator;
-    public string walkState = "Walk";
-    public string idleState = "Idle";
-    public string punchState = "Punch";
-    public string hurtState = "Hurt";
-    public string dieState = "Die";
     public string playerTag = "Player";
     public Health playerHealth;
 
-    // בונוס
+    public string punchState = "Punch";
+    public string hurtState = "Hurt";
+    public string dieState = "Die";
+    public string walkingParameter = "IsWalking";
+    public string punchingParameter = "IsPunching";
+    public string hurtTrigger = "Hurt";
+    public string dieTrigger = "Die";
+
     public bool blinkOnDeath = true;
     public float blinkDuration = 1f;
     public float blinkInterval = 0.1f;
@@ -26,9 +28,12 @@ public class EnemyController : MonoBehaviour
     private bool isHurt;
     private bool playerInRange;
     private int lastHealth;
-    private float moveDirection;
+    private Vector2 moveDirection;
     private Coroutine hurtCoroutine;
     private Coroutine attackCoroutine;
+    private SpriteRenderer spriteRenderer;
+    private AnimationHelper animationHelper;
+    private FacingHelper facingHelper;
 
     public void SetTarget(Health target)
     {
@@ -45,6 +50,19 @@ public class EnemyController : MonoBehaviour
     {
         rb = GetComponent<Rigidbody2D>();
         health = GetComponent<Health>();
+        spriteRenderer = GetComponent<SpriteRenderer>();
+        animationHelper = GetComponent<AnimationHelper>();
+        facingHelper = GetComponent<FacingHelper>();
+
+        if (animationHelper == null)
+        {
+            Debug.LogError(name + ": AnimationHelper component is missing.");
+        }
+
+        if (facingHelper == null)
+        {
+            Debug.LogError(name + ": FacingHelper component is missing.");
+        }
 
         if (animator == null)
         {
@@ -78,11 +96,10 @@ public class EnemyController : MonoBehaviour
             Debug.LogWarning(name + ": moveSpeed can't be negative. Setting it to 2.");
             moveSpeed = 2f;
         }
-
-        // בונוס
-        if (blinkOnDeath && !HasChildSprites())
+        
+        if (blinkOnDeath && spriteRenderer == null)
         {
-            Debug.LogWarning(name + ": no child has a SpriteRenderer. Blinking won't be visible.");
+            Debug.LogWarning(name + ": SpriteRenderer component is missing. Blinking won't be visible.");
         }
 
         if (blinkDuration <= 0)
@@ -129,7 +146,7 @@ public class EnemyController : MonoBehaviour
 
     void Update()
     {
-        if (animator == null || rb == null || health == null)
+        if (animator == null || rb == null || health == null || animationHelper == null || facingHelper == null)
         {
             return;
         }
@@ -162,7 +179,6 @@ public class EnemyController : MonoBehaviour
         {
             StopAttacking();
             StopMoving();
-            animator.Play(idleState);
             return;
         }
 
@@ -179,33 +195,43 @@ public class EnemyController : MonoBehaviour
         else
         {
             StopAttacking();
+            
+            if (animationHelper.IsPlaying(punchState))
+            {
+                StopMoving();
+                return;
+            }
+
             ChasePlayer();
-            animator.Play(walkState);
         }
     }
 
     void FixedUpdate()
     {
-        if (rb == null || moveDirection == 0)
+        if (rb == null || moveDirection == Vector2.zero)
         {
             return;
         }
 
-        Vector2 step = new Vector2(moveDirection * moveSpeed * Time.fixedDeltaTime, 0f);
-        rb.MovePosition(rb.position + step);
+        rb.MovePosition(rb.position + moveDirection * moveSpeed * Time.fixedDeltaTime);
     }
 
     private IEnumerator AttackLoop()
     {
         while (true)
         {
-            animator.Play(idleState);
             yield return new WaitForSeconds(attackCooldown);
 
-            animator.Play(punchState, 0, 0f);
-            yield return null;
+            animator.SetBool(punchingParameter, true);
 
-            while (!AnimationHelper.IsAnimationFinished(animator, punchState))
+            while (!animationHelper.IsPlaying(punchState))
+            {
+                yield return null;
+            }
+
+            animator.SetBool(punchingParameter, false);
+
+            while (animationHelper.IsPlaying(punchState))
             {
                 yield return null;
             }
@@ -220,25 +246,26 @@ public class EnemyController : MonoBehaviour
     private IEnumerator HurtRoutine()
     {
         isHurt = true;
-        animator.Play(hurtState, 0, 0f);
-        yield return null;
 
-        while (!AnimationHelper.IsAnimationFinished(animator, hurtState))
+        while (!animationHelper.IsPlaying(hurtState))
+        {
+            yield return null;
+        }
+
+        while (animationHelper.IsPlaying(hurtState))
         {
             yield return null;
         }
 
         isHurt = false;
         hurtCoroutine = null;
-        animator.Play(idleState);
     }
-
-    // בונוס
+    
     private IEnumerator DeathBlinkRoutine()
     {
         yield return null;
 
-        while (!AnimationHelper.IsAnimationFinished(animator, dieState))
+        while (!animationHelper.IsAnimationFinished(dieState))
         {
             yield return null;
         }
@@ -249,39 +276,15 @@ public class EnemyController : MonoBehaviour
         while (elapsed < blinkDuration)
         {
             visible = !visible;
-            SetSpritesVisible(visible);
+            if (spriteRenderer != null)
+            {
+                spriteRenderer.enabled = visible;
+            }
             yield return new WaitForSeconds(blinkInterval);
             elapsed += blinkInterval;
         }
 
         gameObject.SetActive(false);
-    }
-
-    // בונוס
-    private void SetSpritesVisible(bool visible)
-    {
-        foreach (Transform child in transform)
-        {
-            SpriteRenderer spriteRenderer = child.GetComponent<SpriteRenderer>();
-            if (spriteRenderer != null)
-            {
-                spriteRenderer.enabled = visible;
-            }
-        }
-    }
-
-    // בונוס
-    private bool HasChildSprites()
-    {
-        foreach (Transform child in transform)
-        {
-            if (child.GetComponent<SpriteRenderer>() != null)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private void StopAttacking()
@@ -291,6 +294,8 @@ public class EnemyController : MonoBehaviour
             StopCoroutine(attackCoroutine);
             attackCoroutine = null;
         }
+
+        animator.SetBool(punchingParameter, false);
     }
 
     private void GetHurt()
@@ -301,6 +306,11 @@ public class EnemyController : MonoBehaviour
         if (hurtCoroutine != null)
         {
             StopCoroutine(hurtCoroutine);
+        }
+
+        if (!animationHelper.IsPlaying(hurtState))
+        {
+            animator.SetTrigger(hurtTrigger);
         }
 
         hurtCoroutine = StartCoroutine(HurtRoutine());
@@ -315,9 +325,9 @@ public class EnemyController : MonoBehaviour
         isHurt = false;
 
         StopMoving();
-        animator.Play(dieState, 0, 0f);
-
-        // בונוס
+        animator.SetBool(punchingParameter, false);
+        animator.SetTrigger(dieTrigger);
+        
         if (blinkOnDeath)
         {
             StartCoroutine(DeathBlinkRoutine());
@@ -326,24 +336,20 @@ public class EnemyController : MonoBehaviour
 
     private void ChasePlayer()
     {
-        moveDirection = Mathf.Sign(playerHealth.transform.position.x - transform.position.x);
+        Vector2 toPlayer = playerHealth.transform.position - transform.position;
+        moveDirection = toPlayer.normalized;
+        animator.SetBool(walkingParameter, true);
     }
 
     private void StopMoving()
     {
-        moveDirection = 0f;
+        moveDirection = Vector2.zero;
+        animator.SetBool(walkingParameter, false);
     }
 
     private void FacePlayer()
     {
         float difference = playerHealth.transform.position.x - transform.position.x;
-        if (difference == 0)
-        {
-            return;
-        }
-
-        Vector3 scale = transform.localScale;
-        scale.x = Mathf.Abs(scale.x) * Mathf.Sign(difference);
-        transform.localScale = scale;
+        facingHelper.FaceDirection(difference);
     }
 }

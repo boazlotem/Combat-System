@@ -4,19 +4,39 @@ public class PlayerController : MonoBehaviour
 {
     public float moveSpeed = 5f;
     public Animator animator;
-    public string walkState = "Walk";
-    public string idleState = "Idle";
+
+    public string horizontalAxis = "Horizontal";
+    public string verticalAxis = "Vertical";
+    public int punchMouseButton = 0;
+
     public string punchState = "Punch";
+    public string walkingParameter = "IsWalking";
+    public string punchTrigger = "Punch";
 
     private Rigidbody2D rb;
     private Health health;
+    private AnimationHelper animationHelper;
+    private FacingHelper facingHelper;
     private bool isPunching;
-    private float moveDirection;
+    private bool punchStarted;
+    private Vector2 moveInput;
 
     void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
         health = GetComponent<Health>();
+        animationHelper = GetComponent<AnimationHelper>();
+        facingHelper = GetComponent<FacingHelper>();
+
+        if (animationHelper == null)
+        {
+            Debug.LogError(name + ": AnimationHelper component is missing.");
+        }
+
+        if (facingHelper == null)
+        {
+            Debug.LogError(name + ": FacingHelper component is missing.");
+        }
 
         if (animator == null)
         {
@@ -38,11 +58,17 @@ public class PlayerController : MonoBehaviour
             Debug.LogWarning(name + ": moveSpeed can't be negative. Setting it to 5.");
             moveSpeed = 5f;
         }
+
+        if (punchMouseButton < 0 || punchMouseButton > 2)
+        {
+            Debug.LogWarning(name + ": punchMouseButton must be 0, 1 or 2. Setting it to 0 (left button).");
+            punchMouseButton = 0;
+        }
     }
 
     void Update()
     {
-        if (animator == null || rb == null)
+        if (animator == null || rb == null || animationHelper == null || facingHelper == null)
         {
             return;
         }
@@ -50,20 +76,16 @@ public class PlayerController : MonoBehaviour
         if (health != null && health.IsDead())
         {
             StopMoving();
-            animator.Play(idleState);
             return;
         }
 
         if (isPunching)
         {
-            if (!AnimationHelper.IsAnimationFinished(animator, punchState))
-            {
-                return;
-            }
-            isPunching = false;
+            WaitForPunchToEnd();
+            return;
         }
 
-        if (Input.GetMouseButtonDown(0))
+        if (Input.GetMouseButtonDown(punchMouseButton))
         {
             Punch();
             return;
@@ -74,46 +96,56 @@ public class PlayerController : MonoBehaviour
 
     void FixedUpdate()
     {
-        if (rb == null || moveDirection == 0)
+        if (rb == null || moveInput == Vector2.zero)
         {
             return;
         }
 
-        Vector2 step = new Vector2(moveDirection * moveSpeed * Time.fixedDeltaTime, 0f);
-        rb.MovePosition(rb.position + step);
+        rb.MovePosition(rb.position + moveInput * moveSpeed * Time.fixedDeltaTime);
     }
 
     private void ReadMovementInput()
     {
-        moveDirection = Input.GetAxis("Horizontal");
+        float h = Input.GetAxis(horizontalAxis);
+        float v = Input.GetAxis(verticalAxis);
+        moveInput = new Vector2(h, v);
 
-        if (moveDirection != 0)
+        if (h != 0 && v != 0)
         {
-            FaceDirection(moveDirection);
-            animator.Play(walkState);
+            moveInput = moveInput.normalized;
         }
-        else
-        {
-            animator.Play(idleState);
-        }
+
+        facingHelper.FaceDirection(h);
+
+        animator.SetBool(walkingParameter, moveInput != Vector2.zero);
     }
 
     private void Punch()
     {
         isPunching = true;
+        punchStarted = false;
         StopMoving();
-        animator.Play(punchState, 0, 0f);
+        animator.SetTrigger(punchTrigger);
+    }
+
+    private void WaitForPunchToEnd()
+    {
+        if (animationHelper.IsPlaying(punchState))
+        {
+            punchStarted = true;
+            return;
+        }
+
+        if (punchStarted)
+        {
+            isPunching = false;
+            punchStarted = false;
+        }
     }
 
     private void StopMoving()
     {
-        moveDirection = 0f;
-    }
-
-    private void FaceDirection(float direction)
-    {
-        Vector3 scale = transform.localScale;
-        scale.x = Mathf.Abs(scale.x) * Mathf.Sign(direction);
-        transform.localScale = scale;
+        moveInput = Vector2.zero;
+        animator.SetBool(walkingParameter, false);
     }
 }
